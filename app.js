@@ -203,6 +203,27 @@ function addAnniversarySets(found){
   });
   sets=seriesCatalog.flatMap(serie=>serie.sets);
 }
+async function loadNewSetReleaseDates(){
+  const pending=sets.filter(set=>!Object.hasOwn(SET_RELEASE_DATES,set.tcgId)&&!set.releaseDate);
+  let index=0;
+  let updated=false;
+  await Promise.all(Array.from({length:Math.min(4,pending.length)},async()=>{
+    while(index<pending.length){
+      const set=pending[index++];
+      for(const lang of set.lang==='ja'?['ja']:[set.lang,...CATALOG_LANGS.filter(lang=>lang!==set.lang)]){
+        try{
+          const data=await fetchJson(`${apiFor(lang)}/sets/${encodeURIComponent(sourceCatalogId(set.tcgId))}`);
+          if(/^\d{4}-\d{2}-\d{2}$/.test(data.releaseDate||'')){
+            set.releaseDate=data.releaseDate;
+            updated=true;
+            break;
+          }
+        }catch{}
+      }
+    }
+  }));
+  if(updated)renderLibrary();
+}
 async function loadCatalog(){
   setCatalogLoading(true);
   try{
@@ -215,10 +236,12 @@ async function loadCatalog(){
     mergeCatalog(esSeries,enSeries);
     addAnniversarySets(anniversary);
     addJapaneseCatalog(japanese);
+    for(const set of sets)set.releaseDate=set.releaseDate||SET_RELEASE_DATES[set.tcgId]||'';
     populateEraFilter();
     renderLibrary();
     renderMyCollectionSets();
     updateCatalogStats();
+    void loadNewSetReleaseDates();
   }catch(err){
     console.error(err);
     $('#allCards').innerHTML='<div class="empty">No se pudo cargar el catálogo completo. CardDex necesita conexión a Internet para consultar TCGdex.</div>';
@@ -606,7 +629,7 @@ document.addEventListener('error',event=>{
     if(label)label.style.display='block';
   }
 },true);
-function setCard(s,{myCollection=false}={}){
+function setCard(s,{myCollection=false,showRelease=false}={}){
   const owned=getKnownSetOwned(s.tcgId);
   const total=s.total||0;
   const progress=total?Math.round(owned/total*100):0;
@@ -619,7 +642,7 @@ function setCard(s,{myCollection=false}={}){
     <div class="set-card-copy">
       <h3 title="${escapeHtml(s.name)}">${escapeHtml(s.alternateName||s.name)}</h3>
       <div class="meta"><span>${escapeHtml(s.alternateName?s.name:s.seriesName||'Pokémon TCG')}</span><b>${s.lang==='ja'?'JP · ':''}${escapeHtml(String(s.code||s.tcgId||''))}</b></div>
-      <div class="set-status">${status}</div>
+      <div class="set-status">${status}${showRelease&&s.releaseDate?' · '+escapeHtml(formatDate(s.releaseDate)):''}</div>
       ${myCollection?`<div class="progress" style="--p:${progress}%"><span></span></div>`:''}
     </div>
   </article>`;
@@ -664,13 +687,19 @@ function filteredCatalogSets(){
     const text=`${s.name} ${s.alternateName||''} ${s.seriesName} ${s.code} ${s.tcgId}`;
     const queryOk=!q||normalizeText(text).includes(q);
     return catalogLanguageMatches(s)&&eraOk&&queryOk;
-  });
+  }).sort(compareSetReleases);
+}
+function compareSetReleases(a,b){
+  return (b.releaseDate||'').localeCompare(a.releaseDate||'');
 }
 function renderLibrary(){
-  cards.innerHTML=sets.filter(s=>s.lang!=='ja').slice(0,6).map(s=>setCard(s)).join('')||'<div class="empty">Cargando expansiones recientes…</div>';
+  cards.innerHTML=sets.filter(s=>s.lang!=='ja').sort(compareSetReleases).slice(0,6).map(s=>setCard(s)).join('')||'<div class="empty">Cargando expansiones recientes…</div>';
   attachExpansionHandlers(cards,'explore');
   const filtered=filteredCatalogSets();
-  renderEraSections(all,filtered,{mode:'explore'});
+  all.innerHTML=filtered.length
+    ? `<div class="cards era-cards">${filtered.map(set=>setCard(set,{showRelease:true})).join('')}</div>`
+    : '<div class="empty">No encontramos expansiones que coincidan con esos filtros.</div>';
+  attachExpansionHandlers(all,'explore');
   const era=$('#eraFilter')?.value||'';
   const selectedEra=seriesCatalog.find(x=>x.id===era);
   if($('#catalogSummary'))$('#catalogSummary').textContent=`${filtered.length} ${filtered.length===1?'expansión':'expansiones'}${selectedEra?` · ${selectedEra.name}`:` · ${seriesCatalog.filter(catalogLanguageMatches).length} eras`}`;
@@ -858,7 +887,7 @@ async function openExpansion(tcgId,mode='explore'){
       if(data.logo)set.logoEn=data.logo;
       if(data.symbol)set.symbolEn=data.symbol;
     }
-    set.releaseDate=data.releaseDate||set.releaseDate||'';
+    set.releaseDate=set.releaseDate||data.releaseDate||'';
     currentSetCards=(data.cards||[]).slice().sort(sortCards);
     if(data.cardCount?.total)set.total=data.cardCount.total;
     if(data.cardCount?.official)set.official=data.cardCount.official;
