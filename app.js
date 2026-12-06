@@ -139,6 +139,7 @@ function addJapaneseCatalog(japaneseSeries){
       id:'ja:'+set.id,
       tcgId:'ja:'+set.id,
       code:set.id,
+      alternateName:JAPANESE_SET_ART[set.id]?.name,
       seriesId:'ja:'+serie.id,
       seriesName:serie.name,
       lang:'ja',
@@ -529,7 +530,7 @@ function getKnownSetOwned(setId){
 function setTextFallbackMarkup(s,{hidden=false}={}){
   const code=String(s.code||s.tcgId||'').toUpperCase();
   return `<span class="set-logo-fallback set-logo-text-fallback"${hidden?' style="display:none"':''}>
-    <strong>${escapeHtml(s.name)}</strong>${code?`<small>${escapeHtml(code)}</small>`:''}
+    <strong>${escapeHtml(s.alternateName||s.name)}</strong>${code?`<small>${escapeHtml(code)}</small>`:''}
   </span>`;
 }
 function setAssetCandidates(s,kind='logo'){
@@ -548,6 +549,8 @@ function setAssetCandidates(s,kind='logo'){
   const seriesId=sourceCatalogId(s?.seriesId);
   const setId=sourceCatalogId(s?.tcgId);
   if(s?.lang==='ja'){
+    const verified=Object.hasOwn(JAPANESE_SET_ART,setId)?JAPANESE_SET_ART[setId][kind]:null;
+    if(verified&&!seen.has(verified))out.unshift(verified);
     if(seriesId&&setId)add(`https://assets.tcgdex.net/ja/${seriesId}/${setId}/${kind}`);
     return out;
   }
@@ -614,8 +617,8 @@ function setCard(s,{myCollection=false}={}){
     ${setSymbolMarkup(s)}
     <div class="art">${setLogoMarkup(s)}</div>
     <div class="set-card-copy">
-      <h3>${escapeHtml(s.name)}</h3>
-      <div class="meta"><span>${escapeHtml(s.seriesName||'Pokémon TCG')}</span><b>${s.lang==='ja'?'JP · ':''}${escapeHtml(String(s.code||s.tcgId||''))}</b></div>
+      <h3 title="${escapeHtml(s.name)}">${escapeHtml(s.alternateName||s.name)}</h3>
+      <div class="meta"><span>${escapeHtml(s.alternateName?s.name:s.seriesName||'Pokémon TCG')}</span><b>${s.lang==='ja'?'JP · ':''}${escapeHtml(String(s.code||s.tcgId||''))}</b></div>
       <div class="set-status">${status}</div>
       ${myCollection?`<div class="progress" style="--p:${progress}%"><span></span></div>`:''}
     </div>
@@ -658,7 +661,7 @@ function filteredCatalogSets(){
   const era=$('#eraFilter')?.value||'';
   return sets.filter(s=>{
     const eraOk=!era||s.seriesId===era;
-    const text=`${s.name} ${s.seriesName} ${s.code} ${s.tcgId}`;
+    const text=`${s.name} ${s.alternateName||''} ${s.seriesName} ${s.code} ${s.tcgId}`;
     const queryOk=!q||normalizeText(text).includes(q);
     return catalogLanguageMatches(s)&&eraOk&&queryOk;
   });
@@ -833,7 +836,7 @@ async function openExpansion(tcgId,mode='explore'){
   showView('expansionDetail',mode==='collection'?'mycollection':'expansions');
   $('#backFromExpansion').textContent=mode==='collection'?'← Mi colección':'← Expansiones';
   $('#expansionEyebrow').textContent=mode==='collection'?'MI COLECCIÓN':'EXPANSIÓN';
-  $('#expansionSetTitle').textContent=set.name;
+  $('#expansionSetTitle').textContent=set.alternateName||set.name;
   renderExpansionHeaderArt(set);
   $('#expansionSetProgress').textContent='Cargando cartas…';
   $('#expansionProgressBar').style.width='0%';
@@ -860,7 +863,7 @@ async function openExpansion(tcgId,mode='explore'){
     if(data.cardCount?.total)set.total=data.cardCount.total;
     if(data.cardCount?.official)set.official=data.cardCount.official;
     currentVisibleCards=[...currentSetCards];
-    $('#expansionSetTitle').textContent=set.name;
+    $('#expansionSetTitle').textContent=set.alternateName||set.name;
     renderExpansionHeaderArt(set);
     if(!currentSetCards.length){
       const count=Number(set.total)||0;
@@ -1449,7 +1452,7 @@ async function runFinderSearch(raw){
   box.innerHTML='<div class="search-loading">Buscando…</div>';
   const n=normalizeText(q);
   const pokeMatches=pokemon.filter(p=>normalizeText(p.displayName).includes(n)).slice(0,6);
-  const setMatches=sets.filter(s=>normalizeText(s.name).includes(n)||normalizeText(s.code).includes(n)).slice(0,6);
+  const setMatches=sets.filter(s=>normalizeText(s.name).includes(n)||normalizeText(s.alternateName).includes(n)||normalizeText(s.code).includes(n)).slice(0,6);
   let cardMatches=[];
   try{
     const r=await fetch(`${API}/cards?name=${encodeURIComponent(q)}`);
