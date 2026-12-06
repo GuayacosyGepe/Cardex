@@ -47,6 +47,7 @@ const JAPANESE_SET_ART=Object.freeze({
   "M4": {"name": "Ninja Spinner", "logo": "https://den-media.pokellector.com/logos/Ninja-Spinner.logo.430.png"},
   "M5": {"name": "Abyss Eye", "logo": "https://den-media.pokellector.com/logos/Abyss-Eye.logo.433.png"},
   "M6": {"name": "Storm Emeralda", "logo": "https://den-media.pokellector.com/logos/Storm-Emeralda.logo.437.png"},
+  "M7": {"name": "Aura Seeker", "logo": "https://japanesepokecards.com/l/aura-seeker-japanese.webp"},
   "M6a": {"name": "30th Celebration (Japanese)", "logo": "https://den-media.pokellector.com/logos/30th-Celebration-Japanese.logo.435.png"},
   "MBG": {"name": "Mega Gengar ex Starter Set"},
   "MC": {"name": "Start Deck 100 Battle Collection"},

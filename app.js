@@ -130,7 +130,15 @@ function japaneseCard(card){
   return {...card,id:'ja:'+card.id,...(card.set&&{set:{...card.set,id:'ja:'+card.set.id}})};
 }
 function addJapaneseCatalog(japaneseSeries){
-  const editions=japaneseSeries.slice().reverse().map(serie=>({
+  const sources=new Map(japaneseSeries.map(serie=>[serie.id,serie]));
+  for(const extra of Object.values(JAPANESE_EXTRA_SETS)){
+    const serie=sources.get(extra.serie.id)||{...extra.serie,sets:[]};
+    if(!serie.sets.some(set=>set.id===extra.id)){
+      const {id,name,logo,cardCount,releaseDate}=extra;
+      sources.set(serie.id,{...serie,sets:[...serie.sets,{id,name,logo,cardCount,releaseDate}]});
+    }
+  }
+  const editions=[...sources.values()].reverse().map(serie=>({
     ...serie,
     id:'ja:'+serie.id,
     lang:'ja',
@@ -790,8 +798,18 @@ function preferredLanguagesForSet(set){
 async function fetchSetFull(set){
   if(isJapaneseId(set.tcgId)){
     const id=sourceCatalogId(set.tcgId);
-    const data=await fetchJson(`${apiFor('ja')}/sets/${encodeURIComponent(id)}`);
-    const cards=new Map((data.cards||[]).map(card=>[card.id,card]));
+    const extra=JAPANESE_EXTRA_SETS[id];
+    let data;
+    try{data=await fetchJson(`${apiFor('ja')}/sets/${encodeURIComponent(id)}`)}
+    catch(error){
+      if(!extra)throw error;
+      return {data:{...extra,cards:extra.cards.map(japaneseCard)},lang:'ja',supplementalOnly:true};
+    }
+    const cards=new Map((extra?.cards||[]).map(card=>[card.id,card]));
+    for(const card of data.cards||[]){
+      const backup=cards.get(card.id);
+      cards.set(card.id,{...backup,...card,image:card.image||backup?.image||''});
+    }
     if(cards.size<(data.cardCount?.total||1)){
       const params=new URLSearchParams({'set.id':`eq:${id}`});
       try{
@@ -801,7 +819,14 @@ async function fetchSetFull(set){
         }
       }catch{}
     }
-    return {data:{...data,cards:[...cards.values()].map(japaneseCard)},lang:'ja',missingCardData:!cards.size};
+    return {
+      data:{...data,cards:[...cards.values()].map(japaneseCard),cardCount:{
+        ...data.cardCount,total:Math.max(data.cardCount?.total||0,cards.size)
+      }},
+      lang:'ja',
+      missingCardData:!cards.size,
+      supplementalOnly:Boolean(extra&&!data.cards?.length)
+    };
   }
   const retrieved=[];
   let lastError=null;
@@ -862,6 +887,7 @@ async function openExpansion(tcgId,mode='explore'){
   currentExpansionMode=mode;
   currentPokemon=null;
   resetExpansionFilters();
+  $('#typeFilter').disabled=true;
   showView('expansionDetail',mode==='collection'?'mycollection':'expansions');
   $('#backFromExpansion').textContent=mode==='collection'?'← Mi colección':'← Expansiones';
   $('#expansionEyebrow').textContent=mode==='collection'?'MI COLECCIÓN':'EXPANSIÓN';
@@ -872,9 +898,11 @@ async function openExpansion(tcgId,mode='explore'){
   $('#expansionFilterInfo').textContent=`${set.seriesName||'Pokémon TCG'} · ${String(set.code||set.tcgId).toUpperCase()}`;
   renderCardSkeletons('#expansionCardGrid',18);
   try{
-    const {data,lang,missingCardData}=await fetchSetFull(set);
+    const {data,lang,missingCardData,supplementalOnly}=await fetchSetFull(set);
     if(requestId!==expansionRequestId)return;
     set.lang=lang;
+    set.supplementalOnly=Boolean(supplementalOnly);
+    $('#typeFilter').disabled=set.supplementalOnly;
     set.missingCardData=Boolean(missingCardData);
     set.name=data.name||set.name;
     set.seriesName=data.serie?.name||set.seriesName;
@@ -1204,7 +1232,15 @@ async function applyExpansionFilters(){
   $('#clearFilters').classList.toggle('visible',active>0);
 
   let base=currentSetCards;
-  if(rarity||type){
+  if(set.supplementalOnly){
+    const japaneseRarities={
+      'Illustration Rare':'Art Rare',
+      'Ultra Rare':'Super Rare',
+      'Special Illustration Rare':'Special Art Rare',
+      'Hyper Rare':'Mega Ultra Rare'
+    };
+    if(rarity)base=base.filter(card=>card.rarity===(japaneseRarities[rarity]||rarity));
+  }else if(rarity||type){
     $('#expansionFilterInfo').textContent='Aplicando filtros…';
     try{
       const params=new URLSearchParams();
@@ -1251,6 +1287,13 @@ async function getCardDetail(cardId){
       cardDetailCache.set(cardId,data);
       return data;
     }catch(err){lastError=err}
+  }
+  const extra=isJapaneseId(cardId)?JAPANESE_EXTRA_SETS[sourceCatalogId(setId)]:null;
+  const card=extra?.cards.find(card=>card.id===sourceCatalogId(cardId));
+  if(card){
+    const data=japaneseCard({...card,set:{id:extra.id,name:extra.name,cardCount:extra.cardCount}});
+    cardDetailCache.set(cardId,data);
+    return data;
   }
   throw lastError||new Error('Card unavailable');
 }
