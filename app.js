@@ -124,6 +124,32 @@ function mergeCatalog(esSeries=[],enSeries=[]){
   }).filter(s=>s.sets.length);
   sets=seriesCatalog.flatMap(s=>s.sets);
 }
+function isJapaneseId(id){return String(id||'').startsWith('ja:')}
+function sourceCatalogId(id){return isJapaneseId(id)?id.slice(3):id}
+function japaneseCard(card){
+  return {...card,id:'ja:'+card.id,...(card.set&&{set:{...card.set,id:'ja:'+card.set.id}})};
+}
+function addJapaneseCatalog(japaneseSeries){
+  const editions=japaneseSeries.slice().reverse().map(serie=>({
+    ...serie,
+    id:'ja:'+serie.id,
+    lang:'ja',
+    sets:serie.sets.slice().reverse().map(set=>({
+      ...set,
+      id:'ja:'+set.id,
+      tcgId:'ja:'+set.id,
+      code:set.id,
+      seriesId:'ja:'+serie.id,
+      seriesName:serie.name,
+      lang:'ja',
+      total:Number(set.cardCount?.total)||0,
+      official:Number(set.cardCount?.official)||0,
+      glow:glowFromString('ja:'+set.id)
+    }))
+  })).filter(serie=>serie.sets.length);
+  seriesCatalog.push(...editions);
+  sets.push(...editions.flatMap(serie=>serie.sets));
+}
 async function loadAnniversarySets(){
   const responses=await Promise.allSettled(ANNIVERSARY_SET_SOURCES.map(async source=>{
     for(const lang of source.langs){
@@ -179,13 +205,15 @@ function addAnniversarySets(found){
 async function loadCatalog(){
   setCatalogLoading(true);
   try{
-    const [esResult,enResult,anniversaryResult]=await Promise.allSettled([...CATALOG_LANGS.map(loadSeriesLanguage),loadAnniversarySets()]);
+    const [esResult,enResult,anniversaryResult,japaneseResult]=await Promise.allSettled([...CATALOG_LANGS.map(loadSeriesLanguage),loadAnniversarySets(),loadSeriesLanguage('ja')]);
     const esSeries=esResult.status==='fulfilled'?esResult.value:[];
     const enSeries=enResult.status==='fulfilled'?enResult.value:[];
     const anniversary=anniversaryResult.status==='fulfilled'?anniversaryResult.value:[];
-    if(!esSeries.length&&!enSeries.length&&!anniversary.length)throw new Error('No catalog languages available');
+    const japanese=japaneseResult.status==='fulfilled'?japaneseResult.value:[];
+    if(!esSeries.length&&!enSeries.length&&!anniversary.length&&!japanese.length)throw new Error('No catalog languages available');
     mergeCatalog(esSeries,enSeries);
     addAnniversarySets(anniversary);
+    addJapaneseCatalog(japanese);
     populateEraFilter();
     renderLibrary();
     renderMyCollectionSets();
@@ -198,8 +226,10 @@ async function loadCatalog(){
   }finally{setCatalogLoading(false)}
 }
 function setCatalogLoading(isLoading){
-  const input=$('#catalogSearch'),select=$('#eraFilter');
-  if(input)input.disabled=isLoading;if(select)select.disabled=isLoading;
+  for(const id of ['catalogSearch','eraFilter','catalogLanguage']){
+    const control=$('#'+id);
+    if(control)control.disabled=isLoading;
+  }
 }
 
 
@@ -515,8 +545,12 @@ function setAssetCandidates(s,kind='logo'){
   add(s?.[kind+'Es']);
   add(s?.[kind+'En']);
   add(s?.[kind]);
-  const seriesId=s?.seriesId;
-  const setId=s?.tcgId;
+  const seriesId=sourceCatalogId(s?.seriesId);
+  const setId=sourceCatalogId(s?.tcgId);
+  if(s?.lang==='ja'){
+    if(seriesId&&setId)add(`https://assets.tcgdex.net/ja/${seriesId}/${setId}/${kind}`);
+    return out;
+  }
   // TCGdex a veces omite logo/símbolo del JSON aun cuando el CDN lo tiene.
   if(seriesId&&setId&&seriesId!=='anniversary30'){
     if(kind==='symbol')add(`https://assets.tcgdex.net/univ/${seriesId}/${setId}/symbol`);
@@ -581,7 +615,7 @@ function setCard(s,{myCollection=false}={}){
     <div class="art">${setLogoMarkup(s)}</div>
     <div class="set-card-copy">
       <h3>${escapeHtml(s.name)}</h3>
-      <div class="meta"><span>${escapeHtml(s.seriesName||'Pokémon TCG')}</span><b>${escapeHtml(String(s.code||s.tcgId||''))}</b></div>
+      <div class="meta"><span>${escapeHtml(s.seriesName||'Pokémon TCG')}</span><b>${s.lang==='ja'?'JP · ':''}${escapeHtml(String(s.code||s.tcgId||''))}</b></div>
       <div class="set-status">${status}</div>
       ${myCollection?`<div class="progress" style="--p:${progress}%"><span></span></div>`:''}
     </div>
@@ -615,6 +649,10 @@ function renderEraSections(container,list,{mode='explore'}={}){
   }).join('');
   attachExpansionHandlers(container,mode);
 }
+function catalogLanguageMatches(entry){
+  const language=$('#catalogLanguage').value;
+  return language==='all'||(entry.lang==='ja'?language==='ja':language==='western');
+}
 function filteredCatalogSets(){
   const q=normalizeText($('#catalogSearch')?.value||'');
   const era=$('#eraFilter')?.value||'';
@@ -622,18 +660,18 @@ function filteredCatalogSets(){
     const eraOk=!era||s.seriesId===era;
     const text=`${s.name} ${s.seriesName} ${s.code} ${s.tcgId}`;
     const queryOk=!q||normalizeText(text).includes(q);
-    return eraOk&&queryOk;
+    return catalogLanguageMatches(s)&&eraOk&&queryOk;
   });
 }
 function renderLibrary(){
-  cards.innerHTML=sets.slice(0,6).map(s=>setCard(s)).join('')||'<div class="empty">Cargando expansiones recientes…</div>';
+  cards.innerHTML=sets.filter(s=>s.lang!=='ja').slice(0,6).map(s=>setCard(s)).join('')||'<div class="empty">Cargando expansiones recientes…</div>';
   attachExpansionHandlers(cards,'explore');
   const filtered=filteredCatalogSets();
   renderEraSections(all,filtered,{mode:'explore'});
   const era=$('#eraFilter')?.value||'';
   const selectedEra=seriesCatalog.find(x=>x.id===era);
-  if($('#catalogSummary'))$('#catalogSummary').textContent=`${filtered.length} ${filtered.length===1?'expansión':'expansiones'}${selectedEra?` · ${selectedEra.name}`:` · ${seriesCatalog.length} eras`}`;
-  if($('#clearCatalogFilters'))$('#clearCatalogFilters').classList.toggle('visible',Boolean(($('#catalogSearch')?.value||'').trim()||era));
+  if($('#catalogSummary'))$('#catalogSummary').textContent=`${filtered.length} ${filtered.length===1?'expansión':'expansiones'}${selectedEra?` · ${selectedEra.name}`:` · ${seriesCatalog.filter(catalogLanguageMatches).length} eras`}`;
+  if($('#clearCatalogFilters'))$('#clearCatalogFilters').classList.toggle('visible',Boolean(($('#catalogSearch')?.value||'').trim()||era||$('#catalogLanguage').value!=='western'));
 }
 function attachExpansionHandlers(container,mode){
   container.querySelectorAll('.set-card[data-set-id]').forEach(el=>{
@@ -648,8 +686,9 @@ function populateEraFilter(){
   const select=$('#eraFilter');
   if(!select)return;
   const current=select.value;
-  select.innerHTML='<option value="">Todas las eras</option>'+seriesCatalog.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
-  if(seriesCatalog.some(s=>s.id===current))select.value=current;
+  const available=seriesCatalog.filter(catalogLanguageMatches);
+  select.innerHTML='<option value="">Todas las eras</option>'+available.map(s=>`<option value="${escapeHtml(s.id)}">${escapeHtml(s.name)}</option>`).join('');
+  if(available.some(s=>s.id===current))select.value=current;
 }
 function updateCatalogStats(){
   if($('#homeSetCount'))$('#homeSetCount').textContent=sets.length;
@@ -657,8 +696,14 @@ function updateCatalogStats(){
 }
 $('#catalogSearch')?.addEventListener('input',debounce(renderLibrary,120));
 $('#eraFilter')?.addEventListener('change',renderLibrary);
+$('#catalogLanguage').addEventListener('change',()=>{
+  populateEraFilter();
+  renderLibrary();
+});
 $('#clearCatalogFilters')?.addEventListener('click',()=>{
-  $('#catalogSearch').value='';$('#eraFilter').value='';renderLibrary();
+  $('#catalogSearch').value='';$('#eraFilter').value='';$('#catalogLanguage').value='western';
+  populateEraFilter();
+  renderLibrary();
 });
 updateHomeStats();
 
@@ -678,7 +723,7 @@ $$('input[name="carddexTheme"]').forEach(input=>input.addEventListener('change',
 applyTheme(themePreference);
 
 function normalizeText(s){
-  return String(s||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+  return String(s||'').normalize('NFKD').replace(/(\p{Script=Latin})\p{M}+/gu,'$1').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu,' ').trim();
 }
 function findPokemonExact(q){
   const n=normalizeText(q);
@@ -708,9 +753,24 @@ function resetExpansionFilters(){
 }
 function getSetById(id){return sets.find(s=>s.tcgId===id||s.id===id)||null}
 function preferredLanguagesForSet(set){
-  return ['es','en'];
+  return isJapaneseId(set?.tcgId)?['ja']:CATALOG_LANGS;
 }
 async function fetchSetFull(set){
+  if(isJapaneseId(set.tcgId)){
+    const id=sourceCatalogId(set.tcgId);
+    const data=await fetchJson(`${apiFor('ja')}/sets/${encodeURIComponent(id)}`);
+    const cards=new Map((data.cards||[]).map(card=>[card.id,card]));
+    if(cards.size<(data.cardCount?.total||1)){
+      const params=new URLSearchParams({'set.id':`eq:${id}`});
+      try{
+        const indexed=await fetchJson(`${apiFor('ja')}/cards?${params}`);
+        for(const card of indexed){
+          if(card.id===id+'-'+card.localId&&!cards.has(card.id))cards.set(card.id,card);
+        }
+      }catch{}
+    }
+    return {data:{...data,cards:[...cards.values()].map(japaneseCard)},lang:'ja',missingCardData:!cards.size};
+  }
   const retrieved=[];
   let lastError=null;
   for(const lang of preferredLanguagesForSet(set)){
@@ -754,7 +814,6 @@ async function fetchSetFull(set){
   }
   throw lastError||new Error('Set unavailable');
 }
-function currentSetApi(){return apiFor(currentSet?.lang||'es')}
 function renderExpansionHeaderArt(set){
   const box=$('.set-detail-logo');
   if(!box)return;
@@ -778,7 +837,7 @@ async function openExpansion(tcgId,mode='explore'){
   renderExpansionHeaderArt(set);
   $('#expansionSetProgress').textContent='Cargando cartas…';
   $('#expansionProgressBar').style.width='0%';
-  $('#expansionFilterInfo').textContent=`${set.seriesName||'Pokémon TCG'} · ${String(set.tcgId).toUpperCase()}`;
+  $('#expansionFilterInfo').textContent=`${set.seriesName||'Pokémon TCG'} · ${String(set.code||set.tcgId).toUpperCase()}`;
   renderCardSkeletons('#expansionCardGrid',18);
   try{
     const {data,lang,missingCardData}=await fetchSetFull(set);
@@ -792,7 +851,7 @@ async function openExpansion(tcgId,mode='explore'){
     if(lang==='es'){
       if(data.logo)set.logoEs=data.logo;
       if(data.symbol)set.symbolEs=data.symbol;
-    }else{
+    }else if(lang==='en'){
       if(data.logo)set.logoEn=data.logo;
       if(data.symbol)set.symbolEn=data.symbol;
     }
@@ -805,16 +864,16 @@ async function openExpansion(tcgId,mode='explore'){
     renderExpansionHeaderArt(set);
     if(!currentSetCards.length){
       const count=Number(set.total)||0;
-      $('#expansionCardGrid').innerHTML='<div class="empty"><strong>Cartas no digitalizadas en TCGdex</strong><p>Hemos comprobado los catálogos español e inglés y ninguno ofrece fichas para esta expansión.'+
+      $('#expansionCardGrid').innerHTML='<div class="empty"><strong>Cartas no digitalizadas en TCGdex</strong><p>TCGdex aún no ofrece fichas para esta edición.'+
         (count?' TCGdex indica '+count+' cartas en sus metadatos, pero no dispone de las fichas.':'')+
         '</p><p>El problema está en los datos disponibles de la fuente, no en tu colección.</p></div>';
       $('#expansionSetProgress').textContent='Fichas no disponibles';
-      $('#expansionFilterInfo').textContent='Sin cartas publicadas en TCGdex (ES / EN)';
+      $('#expansionFilterInfo').textContent='Sin cartas publicadas en TCGdex';
     }else{
       renderExpansionCards(currentVisibleCards);
       updateCurrentSetProgress();
       const release=set.releaseDate?` · ${formatDate(set.releaseDate)}`:'';
-      $('#expansionFilterInfo').textContent=`${set.seriesName||'Pokémon TCG'}${release}${lang==='en'?' · Fichas en inglés':''}`;
+      $('#expansionFilterInfo').textContent=`${set.seriesName||'Pokémon TCG'}${release}${lang==='ja'?' · Japonés':lang==='en'?' · Fichas en inglés':''}`;
     }
     renderLibrary();
     renderMyCollectionSets();
@@ -892,9 +951,9 @@ function cardImageAssetBase(card,lang='en'){
   if(setId.startsWith('30th')||set?.seriesId==='anniversary30')return '';
   // Usar la serie real del catálogo, sin lista cerrada de prefijos. Incluye
   // Gym, Call of Legends, McDonald's, promos, Trainer Kits y nuevas eras.
-  const series=set?.seriesId||'';
+  const series=sourceCatalogId(set?.seriesId)||'';
   if(!series||EXCLUDED_SERIES.has(series))return '';
-  return 'https://assets.tcgdex.net/'+lang+'/'+encodeURIComponent(series)+'/'+encodeURIComponent(CARD_IMAGE_PARENT_SETS[setId]||setId)+'/'+encodeURIComponent(localId);
+  return 'https://assets.tcgdex.net/'+lang+'/'+encodeURIComponent(series)+'/'+encodeURIComponent(CARD_IMAGE_PARENT_SETS[setId]||sourceCatalogId(setId))+'/'+encodeURIComponent(localId);
 }
 function cardImageCandidates(card,quality='low'){
   const sources=[],known=new Set();
@@ -921,6 +980,10 @@ function cardImageCandidates(card,quality='low'){
     }
   };
   addTcg(card?.image);
+  if(isJapaneseId(card?.id)){
+    addTcg(cardImageAssetBase(card,'ja'));
+    return sources;
+  }
   // El catálogo español puede tener un image válido cuyo escaneo falle.
   // La ruta inglesa del mismo id y serie es el respaldo exacto, sin
   // cambiar la numeración ni confundir cartas distintas.
@@ -1088,15 +1151,18 @@ async function filterSetByFullDetails(rarity,type){
         const typeOk=!type||(Array.isArray(full?.types)&&full.types.includes(type));
         if(rarityOk&&typeOk) result.push(card);
       }catch{}
-      if(i%30===0) $('#expansionFilterInfo').textContent='Comprobando datos de tipo y rareza…';
     }
   });
   await Promise.all(workers);
   return result.sort(sortCards);
 }
 
+let expansionFilterRequest=0;
 async function applyExpansionFilters(){
   if(!currentSet)return;
+  const requestId=++expansionFilterRequest;
+  const setRequestId=expansionRequestId;
+  const set=currentSet;
   const q=normalizeText($('#expansionSearch').value);
   const rarity=$('#rarityFilter').value;
   const type=$('#typeFilter').value;
@@ -1110,12 +1176,16 @@ async function applyExpansionFilters(){
     $('#expansionFilterInfo').textContent='Aplicando filtros…';
     try{
       const params=new URLSearchParams();
-      params.set('set.id',`eq:${currentSet.tcgId}`);
+      params.set('set.id',`eq:${sourceCatalogId(set.tcgId)}`);
       if(rarity) params.set('rarity',`eq:${rarity}`);
       if(type) params.set('types',`eq:${type}`);
-      const r=await fetch(`${currentSetApi()}/cards?${params.toString()}`);
+      const r=await fetch(`${apiFor(set.lang)}/cards?${params.toString()}`);
       if(!r.ok)throw new Error(`HTTP ${r.status}`);
-      base=(await r.json()).slice().sort(sortCards);
+      const found=await r.json();
+      if(isJapaneseId(set.tcgId)){
+        const matchingIds=new Set(found.map(card=>'ja:'+card.id));
+        base=base.filter(card=>matchingIds.has(card.id));
+      }else base=found.slice().sort(sortCards);
       // Algunas combinaciones sobre campos-array pueden devolver 0 en el endpoint
       // de listado. En ese caso verificamos los detalles completos y filtramos aquí.
       if(!base.length&&type) base=await filterSetByFullDetails(rarity,type);
@@ -1123,6 +1193,7 @@ async function applyExpansionFilters(){
       base=await filterSetByFullDetails(rarity,type);
     }
   }
+  if(requestId!==expansionFilterRequest||setRequestId!==expansionRequestId)return;
   const filtered=base.filter(c=>!q || normalizeText(c.name).includes(q) || normalizeText(c.localId).includes(q));
   renderExpansionCards(filtered);
   $('#expansionFilterInfo').textContent=`${filtered.length} ${filtered.length===1?'carta':'cartas'} mostradas${active?' con los filtros actuales':''}.`;
@@ -1132,13 +1203,14 @@ async function applyExpansionFilters(){
 async function getCardDetail(cardId){
   if(cardDetailCache.has(cardId))return cardDetailCache.get(cardId);
   const setId=String(cardId).split('-').slice(0,-1).join('-')||String(cardId).split('-')[0];
-  const set=getSetById(setId)||currentSet;
+  const set=getSetById(setId)||{tcgId:setId};
   let lastError;
   for(const lang of preferredLanguagesForSet(set)){
     try{
-      const data=await fetchJson(`${apiFor(lang)}/cards/${encodeURIComponent(cardId)}`);
+      const raw=await fetchJson(`${apiFor(lang)}/cards/${encodeURIComponent(sourceCatalogId(cardId))}`);
+      const data=lang==='ja'?japaneseCard(raw):raw;
       // Mantener metadatos y nombre españoles; recuperar solo la imagen inglesa.
-      if(!data.image&&lang!=='en'&&!classicEnglishImageUrl({id:cardId})&&!anniversaryEnglishImageUrl({id:cardId})){
+      if(!data.image&&lang==='es'&&!classicEnglishImageUrl({id:cardId})&&!anniversaryEnglishImageUrl({id:cardId})){
         try{
           const english=await fetchJson(`${apiFor('en')}/cards/${encodeURIComponent(cardId)}`);
           if(english?.image)data.image=english.image;
@@ -1167,7 +1239,7 @@ async function openCard(cardId){
   }catch{}
 }
 async function enrichCardmarketPricing(cardId,data){
-  if(data?.pricing?.cardmarket)return data;
+  if(isJapaneseId(cardId)||data?.pricing?.cardmarket)return data;
   try{
     const english=await fetchJson(`${apiFor('en')}/cards/${encodeURIComponent(cardId)}`);
     if(!english?.pricing?.cardmarket)return data;
