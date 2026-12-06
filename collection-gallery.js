@@ -79,7 +79,7 @@
     if(cardRequests.has(id))return cardRequests.get(id);
     const request=(async()=>{
       const local=await getCardDetail(id);
-      if(local?.rarity)return local;
+      if(isJapaneseId(id)||local?.rarity)return local;
       try{
         const english=await fetchJson(apiFor('en')+'/cards/'+encodeURIComponent(id));
         return {...local,rarity:english?.rarity||local?.rarity||'',category:local?.category||english?.category};
@@ -355,10 +355,10 @@
     const groups=[...buckets],limit=3;let index=0;
     await Promise.all(Array.from({length:Math.min(limit,groups.length)},async()=>{
       while(index<groups.length&&sequence===gen){
-        const [id,ids]=groups[index++];const lang=getSetById(id)?.lang||'es';let cards=[];
-        for(const chosen of [...new Set([lang,'es','en'])]){
-          try {const r=await fetchJson(apiFor(chosen)+'/sets/'+encodeURIComponent(id));if(r?.cards?.length){cards=r.cards;break}}catch{}
-        }
+        const [id,ids]=groups[index++];
+        const set=getSetById(id)||{tcgId:id};
+        let cards=[];
+        try{cards=(await fetchSetFull(set)).data.cards}catch{}
         const map=new Map(cards.map(c=>[c.id,c]));
         for(const cardId of ids){
           if(sequence!==gen)break;
